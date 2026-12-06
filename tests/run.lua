@@ -104,8 +104,28 @@ check("forwards reports of a program started in a closed terminal's buffer", sen
   osc("state=clear:id=nvim" .. buf),
 })
 
-sent = {}
-run_status_program({ "7501;state=working:app=claude-code" }, 200)
-check("drops reports that arrive after the terminal closed", sent, {})
+local closed, late = {}, false
+vim.api.nvim_create_autocmd("TermClose", {
+  callback = function(ev)
+    closed[ev.buf] = true
+  end,
+})
+vim.api.nvim_create_autocmd("TermRequest", {
+  callback = function(ev)
+    late = late or (closed[ev.buf] and vim.startswith(ev.data.sequence, ESC .. "]7501;state="))
+  end,
+})
+-- Neovim does not guarantee that the report arrives after TermClose
+for _ = 1, 5 do
+  sent = {}
+  run_status_program({ "7501;state=working:app=claude-code" }, 200)
+  if late then
+    break
+  end
+end
+check("a report arrives after the terminal closed within 5 runs", late, true)
+if late then
+  check("drops reports that arrive after the terminal closed", sent, {})
+end
 
 os.exit(failures == 0 and 0 or 1)
