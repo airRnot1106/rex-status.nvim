@@ -17,6 +17,15 @@ local SCENARIO = {
   { QUERY, "state=working:app=third" },
 }
 
+-- Programs started in the same buffer after the buffer's first program exited
+local RESTARTED = {
+  [3] = { QUERY, "state=working:app=restarted" },
+}
+
+local function messages(w, i)
+  return w.b[i].restarted and RESTARTED[i] or SCENARIO[i]
+end
+
 local bufs = {}
 for i = 1, #SCENARIO do
   bufs[i] = vim.api.nvim_create_buf(false, true)
@@ -66,6 +75,17 @@ remove_builtin_handlers_that_crash_on_synthetic_events()
 package.loaded["rex-status"] = nil
 local plugin = require("rex-status")
 plugin.enable()
+
+local scheduled_on_open = {}
+
+local function fire_term_open(i)
+  local schedule = vim.schedule
+  vim.schedule = function(fn)
+    scheduled_on_open[i] = fn
+  end
+  vim.api.nvim_exec_autocmds("TermOpen", { buffer = bufs[i] })
+  vim.schedule = schedule
+end
 
 local function collect_upvalues(root, skip)
   local found, seen = {}, {}
@@ -132,12 +152,14 @@ local function next_events(w)
     local b = bufs[i]
     if s.attached then
       for j in pairs(s.pending) do
-        local msg = SCENARIO[i][j]
+        local msg = messages(w, i)[j]
         table.insert(evs, {
           describe = ("program %d's %s reaches TermRequest%s"):format(
             i,
             msg == QUERY and "query" or ("report '" .. msg .. "'"),
-            s.ended and " after its TermClose" or ""
+            s.opening and " after another program started in its buffer"
+              or s.ended and " after its TermClose"
+              or ""
           ),
           apply = function(nw)
             nw.b[i].pending[j] = nil
@@ -148,7 +170,7 @@ local function next_events(w)
               { buffer = b, data = { sequence = ESC .. "]7501;" .. msg } }
             )
             delivering = nil
-            if s.ended then
+            if s.ended or s.opening then
               return nil
             end
             if msg == QUERY then
@@ -167,7 +189,30 @@ local function next_events(w)
         })
       end
     end
-    if s.running then
+    if RESTARTED[i] and s.exists and s.ended and not s.restarted and not s.opening then
+      table.insert(evs, {
+        describe = ("another program starts in buffer %d and TermOpen fires"):format(i),
+        apply = function(nw)
+          nw.b[i].running, nw.b[i].ended, nw.b[i].opening = true, false, true
+          fire_term_open(i)
+        end,
+      })
+    end
+    if s.opening then
+      table.insert(evs, {
+        describe = ("the callback scheduled by buffer %d's TermOpen runs"):format(i),
+        apply = function(nw)
+          nw.b[i].opening, nw.b[i].restarted, nw.b[i].pending = false, true, {}
+          for j in ipairs(RESTARTED[i]) do
+            nw.b[i].pending[j] = true
+          end
+          if scheduled_on_open[i] then
+            scheduled_on_open[i]()
+          end
+        end,
+      })
+    end
+    if s.running and not s.opening then
       table.insert(evs, {
         describe = ("program %d exits and TermClose fires"):format(i),
         apply = function(nw)
@@ -210,11 +255,11 @@ end
 
 local function violated(w)
   for i, s in ipairs(w.b) do
-    if s.ended then
+    if s.ended or s.opening then
       local prefix = "nvim" .. bufs[i]
       for key in pairs(rex) do
         if key == prefix or vim.startswith(key, prefix .. "/") then
-          return ("program %d has ended but Rex still shows %s"):format(i, key)
+          return ("program %d has ended or been replaced but Rex still shows %s"):format(i, key)
         end
       end
     end

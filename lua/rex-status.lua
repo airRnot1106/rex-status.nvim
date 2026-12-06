@@ -34,6 +34,18 @@ end
 function M.enable()
   local group = vim.api.nvim_create_augroup("rex-status", {})
 
+  vim.api.nvim_create_autocmd("TermOpen", {
+    group = group,
+    callback = function(ev)
+      -- Late reports from the buffer's previous program are already queued and must still be dropped
+      vim.schedule(function()
+        if terminals[ev.buf] == "closed" then
+          terminals[ev.buf] = nil
+        end
+      end)
+    end,
+  })
+
   vim.api.nvim_create_autocmd("TermRequest", {
     group = group,
     callback = function(ev)

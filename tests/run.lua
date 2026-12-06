@@ -15,7 +15,7 @@ local function osc(payload)
   return ESC .. "]7501;" .. payload .. ST
 end
 
-local function run_status_program(reports, scroll_lines)
+local function run_status_program(reports, scroll_lines, reuse_buffer)
   local reply_file = vim.fn.tempname()
   local lines = {
     "stty raw -echo",
@@ -33,7 +33,11 @@ local function run_status_program(reports, scroll_lines)
     table.insert(lines, "sleep 0.2")
   end
 
-  vim.cmd.enew()
+  if reuse_buffer then
+    vim.bo.modified = false
+  else
+    vim.cmd.enew()
+  end
   local buf = vim.api.nvim_get_current_buf()
   local exited = false
   vim.fn.jobstart({ "sh", "-c", table.concat(lines, "\n") }, {
@@ -88,6 +92,15 @@ buf = run_status_program({ "7501;state=working:app=claude-code" })
 vim.api.nvim_buf_delete(buf, { force = true })
 check("sends clear only once when the buffer is wiped", sent, {
   osc("state=working:app=claude-code:id=nvim" .. buf),
+  osc("state=clear:id=nvim" .. buf),
+})
+
+run_status_program({ "7501;state=working:app=first" })
+sent = {}
+buf, reply = run_status_program({ "7501;state=working:app=second" }, nil, true)
+check("answers the query of a program started in a closed terminal's buffer", reply, QUERY_REPLY)
+check("forwards reports of a program started in a closed terminal's buffer", sent, {
+  osc("state=working:app=second:id=nvim" .. buf),
   osc("state=clear:id=nvim" .. buf),
 })
 
