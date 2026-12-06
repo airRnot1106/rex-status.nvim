@@ -46,6 +46,13 @@
         hooks = git-hooks.lib.${system}.run {
           src = ./.;
           hooks = {
+            jactionlint = rec {
+              enable = true;
+              package = pkgs.jactionlint;
+              entry = "${pkgs.lib.getExe package} --shellcheck=${pkgs.lib.getExe pkgs.shellcheck}";
+              files = "^\\.github/(workflows/.*|dependabot)\\.ya?ml$|(^|/)action\\.ya?ml$";
+              excludes = [ "^\\.github/workflows/pullfrog\\.yml$" ];
+            };
             gitleaks.enable = true;
             selene.enable = true;
             treefmt = {
@@ -59,6 +66,20 @@
         inherit formatter;
 
         checks = {
+          test = pkgs.runCommand "rex-status-nvim-test" { nativeBuildInputs = [ pkgs.neovim ]; } ''
+            export HOME=$(mktemp -d)
+            cd ${self}
+            nvim --headless --clean -l tests/run.lua
+            touch $out
+          '';
+          event-orders =
+            pkgs.runCommand "rex-status-nvim-event-orders" { nativeBuildInputs = [ pkgs.neovim ]; }
+              ''
+                export HOME=$(mktemp -d)
+                cd ${self}
+                nvim --headless --clean -l verification/event-orders.lua
+                touch $out
+              '';
           pre-commit = hooks;
         };
 
