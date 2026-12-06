@@ -1,0 +1,34 @@
+#!/bin/sh
+# usage: emit-status [--reply-file FILE] [--scroll N] [--hold SECONDS] [OSC_BODY...]
+#
+# Sends the OSC 7501 query, writes the terminal's answer to FILE, prints N lines,
+# sends each OSC_BODY (for example '7501;state=working:app=claude-code') as
+# ESC ] OSC_BODY ESC \, waits SECONDS, then exits.
+set -eu
+
+reply_file=/dev/null
+scroll=0
+hold=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --reply-file) reply_file=$2; shift 2 ;;
+  --scroll) scroll=$2; shift 2 ;;
+  --hold) hold=$2; shift 2 ;;
+  *) break ;;
+  esac
+done
+
+stty raw -echo
+printf '\033]7501;?\033\\'
+dd bs=1 count=80 of="$reply_file" </dev/tty 2>/dev/null &
+reader=$!
+sleep 1
+kill "$reader" 2>/dev/null || true
+
+if [ "$scroll" -gt 0 ]; then
+  seq 1 "$scroll"
+fi
+for body in "$@"; do
+  printf '\033]%s\033\\' "$body"
+done
+sleep "$hold"
