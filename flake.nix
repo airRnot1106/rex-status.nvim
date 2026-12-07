@@ -29,6 +29,7 @@
 
         formatter = treefmt-nix.lib.mkWrapper pkgs {
           projectRootFile = "flake.nix";
+          settings.global.excludes = [ "CHANGELOG.md" ];
           programs = {
             nixfmt.enable = true;
             oxfmt = {
