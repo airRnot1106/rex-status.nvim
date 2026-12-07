@@ -1,6 +1,6 @@
 # rex-status.nvim
 
-Surface program statuses from Neovim's `:terminal` into Rex.
+Relay program status from Neovim's `:terminal` to Rex.
 
 Rex uses the Program Status Protocol (OSC 7501) to display status updates in its tabs and notifications. When a program starts, it queries the terminal via OSC 7501 and only reports its status if it receives a response. While programs like Claude Code support this protocol, Neovim's `:terminal` does not respond to these queries, preventing status reports from reaching Rex. rex-status.nvim bridges this gap by intercepting the queries, responding on Rex's behalf, and forwarding reports back to the host Rex terminal.
 
