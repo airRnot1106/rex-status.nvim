@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+skill_dir=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$skill_dir/../../.." && pwd)
+verify_dir="$repo/.verify"
+current="$verify_dir/current"
+rex=${REX:-$(command -v rex || echo "$HOME/.local/bin/rex")}
+query_reply=$'\e]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\e\\'
+
+die() {
+  echo "verify-rex-status: $*" >&2
+  exit 1
+}
+
+run_dir() {
+  [ -f "$current" ] || die "no run; run 'launch' first"
+  cat "$current"
+}
+
+ids() {
+  . "$(run_dir)/ids"
+}
+
+nvim_lua() {
+  ids
+  nvim --headless --server "$NVIM_SOCKET" --remote-expr "luaeval('${1//\'/\'\'}')"
+  echo
+}
+
+records() {
+  ids
+  "$rex" block call -b "$BLOCK" program_status | jq -c '.records | map({id, state, app, kind, msg})'
+}
+
+doctor_report() {
+  ids
+  local ok=0
+  ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || {
+    echo "bash: $BASH_VERSION, need 4.4"
+    ok=1
+  }
+  command -v jq >/dev/null || {
+    echo "jq: missing"
+    ok=1
+  }
+  "$rex" whoami --json >/dev/null 2>&1 || {
+    echo "rex server: unreachable ($rex)"
+    ok=1
+  }
+  "$rex" block call -b "$BLOCK" program_status >/dev/null 2>&1 || {
+    echo "block: missing $BLOCK in session $SESSION"
+    ok=1
+  }
+  local info
+  info=$(nvim_lua 'vim.json.encode({ nvim012 = vim.fn.has([[nvim-0.12]]) == 1, loaded = vim.g.loaded_rex_status == true, source = vim.api.nvim_get_runtime_file([[lua/rex-status.lua]], false)[1] or [[none]] })' 2>/dev/null) || info='{}'
+  jq -e '.nvim012' <<<"$info" >/dev/null || {
+    echo "nvim: socket $NVIM_SOCKET unreachable or Neovim older than 0.12"
+    ok=1
+  }
+  [ "$(jq -r .source <<<"$info")" = "$repo/lua/rex-status.lua" ] || {
+    echo "plugin source: $(jq -r .source <<<"$info"), want $repo/lua/rex-status.lua"
+    ok=1
+  }
+  local want=true
+  [ "$MODE" = inside ] || want=false
+  [ "$(jq -r .loaded <<<"$info")" = "$want" ] || {
+    echo "plugin loaded: $(jq -r .loaded <<<"$info"), want $want in $MODE mode"
+    ok=1
+  }
+  return $ok
+}
+
+cmd_doctor() {
+  if doctor_report; then echo "doctor: ok"; else die "doctor: not ok"; fi
+}
+
+cmd_launch() {
+  local mode=${1:-inside}
+  [ ! -f "$current" ] || die "run $(cat "$current") is still open; run 'cleanup' first"
+  local run_id
+  run_id=$(date +%Y%m%d-%H%M%S)-$RANDOM
+  local dir="$verify_dir/runs/$run_id"
+  mkdir -p "$dir" "$verify_dir/evidence/$run_id"
+  local socket="${TMPDIR:-/tmp}/verify-rex-status-$run_id.sock"
+  local nvim_cmd=(nvim --clean --listen "$socket" --cmd "set rtp^=$repo" --cmd "luafile $skill_dir/scripts/event-log.lua")
+  if [ "$mode" = outside ]; then
+    nvim_cmd=(env -u REX_BLOCK "${nvim_cmd[@]}")
+  fi
+  local out
+  out=$("$rex" new "verify-rex-status-$run_id" -c "$repo" --json -- sh -c "${nvim_cmd[*]@Q}; exec sleep 600")
+  {
+    printf 'RUN_ID=%q\n' "$run_id"
+    printf 'MODE=%q\n' "$mode"
+    printf 'SESSION=%q\n' "$(jq -r .session_id <<<"$out")"
+    printf 'BLOCK=%q\n' "$(jq -r '.initial_windows[0].block_ids[0]' <<<"$out")"
+    printf 'NVIM_SOCKET=%q\n' "$socket"
+    printf 'EVIDENCE=%q\n' "$verify_dir/evidence/$run_id"
+  } >"$dir/ids"
+  echo "$dir" >"$current"
+  for _ in $(seq 50); do
+    [ -S "$socket" ] && break
+    sleep 0.1
+  done
+  if ! doctor_report; then
+    cmd_cleanup >/dev/null
+    die "the launched run was not usable, so it was cleaned up"
+  fi
+  [ "$(records)" = "[]" ] || die "the new pane already has records: $(records)"
+  cat "$dir/ids"
+}
+
+cmd_term() {
+  ids
+  local name=$1
+  shift
+  [ "${1:-}" != -- ] || shift
+  local argv
+  argv=$(printf '%s\n' "$@" | jq -R . | jq -sc .)
+  nvim_lua "(function() vim.cmd.tabnew(); local b = vim.api.nvim_get_current_buf(); vim.fn.jobstart(vim.json.decode([==[$argv]==]), { term = true }); vim.api.nvim_buf_set_name(b, [[verify://$name]]); return b end)()"
+}
+
+cmd_emit() {
+  local name=$1
+  shift
+  local arg
+  for arg in "$@"; do
+    if [[ $arg =~ (^|:)(msg|title)=([^:]*) ]]; then
+      local key=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
+      [[ $value =~ ^[A-Za-z0-9+/]*={0,2}$ && $((${#value} % 4)) -eq 0 ]] ||
+        die "$key=$value is not base64; Rex drops the whole report. Use $key=\$(printf '%s' '$value' | base64)"
+    fi
+  done
+  ids
+  cmd_term "$name" -- "$skill_dir/scripts/emit-status" --reply-file "$EVIDENCE/$name.reply" "$@"
+}
+
+cmd_quit() {
+  ids
+  nvim --headless --server "$NVIM_SOCKET" --remote-send '<C-\><C-N>:qa!<CR>'
+}
+
+cmd_capture() {
+  ids
+  local name=$1
+  "$rex" block call -b "$BLOCK" program_status >"$EVIDENCE/$name.status.json"
+  "$rex" capture -b "$BLOCK" --trim >"$EVIDENCE/$name.screen.txt"
+  nvim_lua 'vim.json.encode(vim.g.verify_events)' >"$EVIDENCE/$name.events.json" 2>/dev/null || true
+  echo "$EVIDENCE/$name.status.json"
+}
+
+cmd_cleanup() {
+  [ -f "$current" ] || {
+    echo "nothing to clean up"
+    return
+  }
+  ids
+  "$rex" kill "$SESSION" >/dev/null 2>&1 || true
+  rm -f "$NVIM_SOCKET"
+  rm -rf "$(run_dir)"
+  rm -f "$current"
+  echo "killed $SESSION; evidence kept in $EVIDENCE"
+}
+
+failures=0
+
+pass() { echo "PASS $1"; }
+fail() {
+  echo "FAIL $1: $2"
+  failures=$((failures + 1))
+}
+
+wait_for() {
+  local id=$1 filter=$2 limit=${3:-5} r
+  for _ in $(seq $((limit * 5))); do
+    r=$(records)
+    if jq -e "$filter" <<<"$r" >/dev/null; then
+      pass "$id"
+      return 0
+    fi
+    sleep 0.2
+  done
+  fail "$id" "records never matched $filter; last: $r"
+  return 1
+}
+
+require_state() {
+  local what=$1 filter=$2 r
+  for _ in $(seq 25); do
+    r=$(records)
+    jq -e "$filter" <<<"$r" >/dev/null && return 0
+    sleep 0.2
+  done
+  fail "$what" "records never matched $filter; last: $r"
+  return 1
+}
+
+never() {
+  local id=$1 filter=$2 limit=$3 r
+  for _ in $(seq $((limit * 5))); do
+    r=$(records)
+    if jq -e "$filter" <<<"$r" >/dev/null; then
+      fail "$id" "records matched $filter: $r"
+      return 1
+    fi
+    sleep 0.2
+  done
+  pass "$id"
+}
+
+events() { nvim_lua 'vim.json.encode(vim.g.verify_events)'; }
+
+reply_of() {
+  local file="$EVIDENCE/$1.reply"
+  for _ in $(seq 15); do
+    [ -s "$file" ] && [ "$(wc -c <"$file")" -ge ${#query_reply} ] && break
+    sleep 0.1
+  done
+  cat "$file" 2>/dev/null || true
+}
+
+journey_forward_status() {
+  local msg b b2
+  msg=$(printf 'Bash(ls)' | base64)
+  b=$(cmd_emit fwd --hold 6 '7501;state=working:app=claude-code' "7501;state=blocked:app=claude-code:id=task:kind=permission:msg=$msg")
+  sleep 1
+  if [ "$(reply_of fwd)" = "$query_reply" ]; then pass forward-answer; else fail forward-answer "reply was $(reply_of fwd | od -c | head -2)"; fi
+  wait_for forward-report "any(.[]; .id == \"nvim$b\" and .state == \"working\" and .app == \"claude-code\")" || true
+  wait_for forward-nested-id "any(.[]; .id == \"nvim$b/task\" and .state == \"blocked\" and .kind == \"permission\" and .msg == \"Bash(ls)\")" || true
+  b2=$(cmd_emit fwd2 --hold 4 '7501;state=working:app=other')
+  wait_for forward-several "any(.[]; .id == \"nvim$b2\" and .app == \"other\") and any(.[]; .id == \"nvim$b\" and .state == \"working\")" || true
+  cmd_capture forward-status >/dev/null
+  if [ "${with_claude:-0}" = 1 ]; then
+    local bc
+    bc=$(cmd_term claude -- claude)
+    wait_for forward-claude "any(.[]; .id == \"nvim$bc\" and .app == \"claude-code\")" 30 || true
+    cmd_capture forward-claude >/dev/null
+  fi
+}
+
+journey_clear_on_end() {
+  local b
+  b=$(cmd_emit exit --hold 3 '7501;state=working:app=claude-code' '7501;state=working:app=claude-code:id=child')
+  wait_for clear-children "any(.[]; .id == \"nvim$b\") and any(.[]; .id == \"nvim$b/child\")" || true
+  wait_for clear-exit "all(.[]; .id | startswith(\"nvim$b\") | not)" 8 || true
+  b=$(cmd_emit wipe --hold 30 '7501;state=working:app=claude-code')
+  require_state "wipe precondition" "any(.[]; .id == \"nvim$b\")" || true
+  nvim_lua "vim.api.nvim_buf_delete($b, { force = true })" >/dev/null
+  wait_for clear-wipe "all(.[]; .id != \"nvim$b\")" 2 || true
+  b=$(cmd_emit quit --hold 30 '7501;state=working:app=claude-code')
+  require_state "quit precondition" "any(.[]; .id == \"nvim$b\")" || true
+  cmd_capture clear-on-end >/dev/null
+  cmd_quit
+  wait_for clear-quit '. == []' 3 || true
+}
+
+journey_late_reports() {
+  local b
+  b=$(cmd_emit late --scroll 200 '7501;state=working:app=claude-code')
+  never late-drop 'length > 0' 4 || true
+  if events | jq -e "any(.[]; .buf == $b and .event == \"TermRequest\" and (.query | not) and .after_close)" >/dev/null; then
+    pass late-exercised
+  else
+    fail late-exercised "the report did not arrive after TermClose, so late-drop proved nothing; raise --scroll in journey_late_reports"
+  fi
+  cmd_capture late-reports >/dev/null
+}
+
+journey_outside_rex() {
+  local b
+  b=$(cmd_emit out --hold 3 '7501;state=working:app=claude-code')
+  never outside-no-forward 'length > 0' 3 || true
+  if [ -z "$(reply_of out)" ]; then pass outside-no-answer; else fail outside-no-answer "the query was answered"; fi
+  if events | jq -e "any(.[]; .buf == $b and .event == \"TermRequest\" and (.query | not))" >/dev/null; then
+    pass outside-report-arrived
+  else
+    fail outside-report-arrived "the report never reached Neovim, so outside-no-forward proved nothing"
+  fi
+  cmd_capture outside-rex >/dev/null
+}
+
+compare_feature_ids_with_journeys() {
+  local documented asserted
+  documented=$(sed -n '/^## Sub-features/,/^## /s/^- `\([a-z0-9-]*\)`:.*/\1/p' "$skill_dir"/features/*.md | sort)
+  asserted=$(grep -oE '(wait_for|never|pass|fail) [a-z0-9]+-[a-z0-9-]+' "$0" | awk '{print $2}' | sort -u)
+  [ "$documented" = "$asserted" ] ||
+    die "features/*.md and the journeys disagree:
+$(diff <(echo "$documented") <(echo "$asserted") | grep '^[<>]' | sed 's/^</  only in features:/; s/^>/  only in journeys:/')"
+}
+
+cmd_check() {
+  compare_feature_ids_with_journeys
+  local features=() with_claude=0 f
+  for f in "$@"; do
+    case "$f" in
+    --claude) with_claude=1 ;;
+    *) features+=("$f") ;;
+    esac
+  done
+  [ ${#features[@]} -gt 0 ] || features=(forward-status clear-on-end late-reports outside-rex)
+  for f in "${features[@]}"; do
+    declare -F "journey_${f//-/_}" >/dev/null || die "unknown feature $f; see features/README.md"
+    local mode=inside
+    [ "$f" != outside-rex ] || mode=outside
+    echo "== $f ($mode)"
+    cmd_launch "$mode" >/dev/null
+    trap cmd_cleanup EXIT
+    "journey_${f//-/_}"
+    cmd_cleanup
+    trap - EXIT
+  done
+  [ "$failures" -eq 0 ] || die "$failures check(s) failed"
+  echo "all checks passed"
+}
+
+case "${1:-}" in
+launch) shift; cmd_launch "$@" ;;
+doctor) cmd_doctor ;;
+term) shift; cmd_term "$@" ;;
+emit) shift; cmd_emit "$@" ;;
+lua) shift; nvim_lua "$@" ;;
+status) records ;;
+capture) shift; cmd_capture "$@" ;;
+quit) cmd_quit ;;
+cleanup) cmd_cleanup ;;
+check) shift; cmd_check "$@" ;;
+*) die "usage: verify-rex-status check [FEATURE...] [--claude] | launch [inside|outside] | doctor | emit NAME [emit-status args] | term NAME -- PROGRAM... | lua EXPR | status | capture NAME | quit | cleanup" ;;
+esac
