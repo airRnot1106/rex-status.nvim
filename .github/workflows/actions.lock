@@ -8,6 +8,7 @@ workflows:
         - 'nix-community/cache-nix-action@v7.0.2'
         - 'nixbuild/nix-quick-install-action@v35'
     '.github/workflows/dependabot-auto-merge.yaml':
+        - 'actions/create-github-app-token@v3.4.0'
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v6.1.0'

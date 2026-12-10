@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
     steps:
       - id: metadata
@@ -68,15 +68,29 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
       # Nix inputs track commits, so their updates have no semver update type.
-      - if: >-
+      - id: app-token
+        if: >-
           steps.direction.outputs.forward == 'true' && (
             steps.metadata.outputs.package-ecosystem == 'nix' ||
             steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
             steps.metadata.outputs.update-type == 'version-update:semver-patch'
           )
-        run: |
-          gh pr review --approve "$PR_URL"
-          gh pr merge --auto --squash "$PR_URL"
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ secrets.CI_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CI_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          # Merging a pull request that edits workflow files requires this.
+          permission-workflows: ${{ steps.metadata.outputs.package-ecosystem == 'github_actions' && 'write' || '' }}
+      - if: steps.app-token.outcome == 'success'
+        run: gh pr review --approve "$PR_URL"
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+      # Merges by GITHUB_TOKEN do not start the push workflows on main.
+      - if: steps.app-token.outcome == 'success'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
