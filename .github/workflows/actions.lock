@@ -12,10 +12,10 @@ workflows:
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v7.0.1'
-        - 'pullfrog/pullfrog@v0.1.173'
+        - 'pullfrog/pullfrog@v0.1.189'
     '.github/workflows/release.yaml':
         - 'actions/create-github-app-token@v3.4.0'
-        - 'googleapis/release-please-action@v5.0.2'
+        - 'googleapis/release-please-action@v5.0.3'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -32,9 +32,9 @@ dependencies:
         commit: 'sha1-25dd0e34f4fe68f24cc83900b1fe3fe149efef98'
         owner_id: 27347476
         repo_id: 371068214
-    'googleapis/release-please-action@v5.0.2':
-        ref: 'v5.0.2'
-        commit: 'sha1-668c1de704f17c706ec89857d41bc761a4835d9a'
+    'googleapis/release-please-action@v5.0.3':
+        ref: 'v5.0.3'
+        commit: 'sha1-551209b7dd10cb61b2fbcdce28aa097d1e689759'
         owner_id: 16785467
         repo_id: 262236530
     'nix-community/cache-nix-action@v7.0.2':
@@ -47,8 +47,8 @@ dependencies:
         commit: 'sha1-e0ea8f6061c766e5c1d927cea8be769a1c5108a9'
         owner_id: 60610456
         repo_id: 296639338
-    'pullfrog/pullfrog@v0.1.173':
-        ref: 'v0.1.173'
-        commit: 'sha1-b11d5d102880961dfd3efc685383784cf8d14b09'
+    'pullfrog/pullfrog@v0.1.189':
+        ref: 'v0.1.189'
+        commit: 'sha1-d4ce1ef1d8aded8c366716559453c0d967e29837'
         owner_id: 223181266
         repo_id: 1032749534
