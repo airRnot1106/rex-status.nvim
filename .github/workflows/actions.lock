@@ -8,23 +8,23 @@ workflows:
         - 'nix-community/cache-nix-action@v7.0.2'
         - 'nixbuild/nix-quick-install-action@v36'
     '.github/workflows/dependabot-auto-merge.yaml':
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v7.0.1'
-        - 'pullfrog/pullfrog@v0.1.189'
+        - 'pullfrog/pullfrog@v0.1.200'
     '.github/workflows/release.yaml':
-        - 'actions/create-github-app-token@v3.4.0'
-        - 'googleapis/release-please-action@v5.0.3'
+        - 'actions/create-github-app-token@v3.5.0'
+        - 'googleapis/release-please-action@v5.0.4'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.4.0':
-        ref: 'v3.4.0'
-        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
+    'actions/create-github-app-token@v3.5.0':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'dependabot/fetch-metadata@v3.1.0':
@@ -32,9 +32,9 @@ dependencies:
         commit: 'sha1-25dd0e34f4fe68f24cc83900b1fe3fe149efef98'
         owner_id: 27347476
         repo_id: 371068214
-    'googleapis/release-please-action@v5.0.3':
-        ref: 'v5.0.3'
-        commit: 'sha1-551209b7dd10cb61b2fbcdce28aa097d1e689759'
+    'googleapis/release-please-action@v5.0.4':
+        ref: 'v5.0.4'
+        commit: 'sha1-27f1e904f8f8f51ba798e71484ab92895a74d0dc'
         owner_id: 16785467
         repo_id: 262236530
     'nix-community/cache-nix-action@v7.0.2':
@@ -47,8 +47,8 @@ dependencies:
         commit: 'sha1-e0ea8f6061c766e5c1d927cea8be769a1c5108a9'
         owner_id: 60610456
         repo_id: 296639338
-    'pullfrog/pullfrog@v0.1.189':
-        ref: 'v0.1.189'
-        commit: 'sha1-d4ce1ef1d8aded8c366716559453c0d967e29837'
+    'pullfrog/pullfrog@v0.1.200':
+        ref: 'v0.1.200'
+        commit: 'sha1-30ac3f980c130ed799291f5db9041bfa883ed41b'
         owner_id: 223181266
         repo_id: 1032749534
